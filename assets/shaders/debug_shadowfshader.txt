@@ -1,0 +1,12 @@
+#version 330 core
+
+varying vec2 out_texCoord;
+out vec4 color;
+
+uniform sampler2D shadowMap;
+
+void main()
+{    
+    vec4 objectColor = texture2D(shadowMap, out_texCoord);
+    color = vec4(objectColor.r, objectColor.r, objectColor.r, 1.0f);
+}

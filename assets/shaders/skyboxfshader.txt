@@ -1,0 +1,9 @@
+#version 330 core
+
+uniform samplerCube texture1;
+varying vec3 out_texCoord;
+
+void main()
+{
+	gl_FragColor = texture(texture1, out_texCoord);
+}

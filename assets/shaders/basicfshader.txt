@@ -1,0 +1,9 @@
+#version 330 core
+out vec4 color;
+uniform vec3 ccolor;
+uniform float alpha;
+void main()
+{
+	//gl_FragColor = vec4(ccolor, 0.5f);
+	color = vec4(ccolor, alpha);   //keep alpha to half for transparency, 1.0f for opaque
+}

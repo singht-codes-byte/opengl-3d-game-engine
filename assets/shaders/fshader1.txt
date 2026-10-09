@@ -1,0 +1,182 @@
+#version 330 core
+//out vec4 color;
+
+struct Material {
+  sampler2D diffuseTex;  //we will use this for ambient and diffuse, there can be different textures for all
+  sampler2D specularTex;
+  bool hasDiffuseTex; //whether the textures are present
+  bool hasSpecularTex;
+  vec3 ambient;
+  vec3 diffuse;
+  vec3 specular;
+  float shininess;
+  bool refl_en;
+};
+uniform Material material;
+
+struct DirectionalLight {
+  vec3 direction;
+  vec3 color;
+  vec3 ambient;
+  vec3 diffuse;
+  vec3 specular;
+};
+uniform DirectionalLight dirLight;
+
+struct PointLight {
+  vec3 position;
+  vec3 ambient;
+  vec3 diffuse;
+  vec3 specular;
+
+  float constant;
+  float linear;
+  float quadratic;
+};
+uniform PointLight pointLight1;
+uniform PointLight pointLight2;
+uniform PointLight pointLight3;
+uniform PointLight pointLight4;
+
+const int MAX_SHADOW_SPLITS=5;
+uniform sampler2D shadowMap[MAX_SHADOW_SPLITS];
+
+uniform int mapSize;
+
+uniform int num_shadow_splits;
+
+uniform vec3 cameraPos;
+
+varying vec2 out_texCoord;
+varying vec3 out_normal;
+varying vec3 out_position;
+varying vec4 out_fragpos_lightspace[MAX_SHADOW_SPLITS];
+
+//PCF implementation for soft shadows
+const int pcfCount = 1;	//increase this number to make it softer
+const float totalTexels  = (pcfCount * 2.0f + 1.0f) * (pcfCount * 2.0f + 1.0f);
+
+//Reflection
+uniform samplerCube refl_tex;
+
+float ShadowCalculation(int cascade_index, float bias)
+{
+	float texelSize = 1.0f / mapSize;
+	float total = 0.0f;
+
+	//perform perspective divide
+	vec3 projCoord = out_fragpos_lightspace[cascade_index].xyz / out_fragpos_lightspace[cascade_index].w;
+	// transform [-1,1] to [0,1] range because we will use to index shadowmap texture
+	projCoord = projCoord*0.5 + 0.5;
+
+	if (projCoord.z > 1.0)
+		return 0.0;
+
+	float currentDepth = projCoord.z;
+
+	//check adjacent pixels around our projected coordinated
+	for (int x=-pcfCount; x <= pcfCount; x++ ) {
+
+		for (int y=-pcfCount; y <= pcfCount; y++ ) {
+
+			float closestDepth = texture(shadowMap[cascade_index], projCoord.xy + vec2(x,y) * texelSize).r;
+
+			//shadow out if currentDepth is greater that closestDepth
+			//means this point'z is more than closestobject from light
+
+			if (currentDepth - bias > closestDepth)
+				total += 1.0f;
+		}
+	}
+	//average of all the texels that where under shadows
+	total /= totalTexels;
+
+	return total;
+}
+
+vec3 CalcDirectionalLight(DirectionalLight light, vec3 normal, vec3 viewDir)
+{
+	vec3 ambientColor = (material.hasDiffuseTex) ? vec3(texture2D(material.diffuseTex, out_texCoord)) : material.ambient;
+	vec3 diffuseColor = (material.hasDiffuseTex) ? vec3(texture2D(material.diffuseTex, out_texCoord)) : material.diffuse;
+	vec3 specularColor = (material.hasSpecularTex) ? vec3(texture2D(material.specularTex, out_texCoord)) : material.specular;
+
+	vec3 lightDir =	normalize(light.direction); //directional light
+	
+	//diffuse component
+	float diffuseStrength = clamp(dot(normal, lightDir), 0.0f, 1.0f);
+	 
+	//specular component
+	vec3 reflectDir = reflect(-lightDir, normal);
+	float specularStrength = (material.shininess > 0) ? pow(clamp(dot(viewDir, reflectDir), 0.0f, 1.0f), material.shininess) : 0;
+
+	vec3 ambient = light.ambient * ambientColor;
+	vec3 diffuse = light.diffuse * diffuseStrength * diffuseColor;
+	vec3 specular = light.specular * specularStrength * specularColor;
+
+	//shadow only from directional light for now
+	//float bias = max(0.05 * (1.0 - dot(normal, lightDir)), 0.005);
+	float bias = 0.005 * tan( acos(dot(normal, lightDir)) );	//this one works better, clipping of shadows is least
+	//float bias = 0.005f;
+	float shadow = 0.0f;
+	//starting from closest shadow map
+	for (int i=0; i < num_shadow_splits; i++) {
+		shadow = ShadowCalculation(i, bias);
+		//just try all shadow maps, until it is returned by atleast one of those
+		//TODO: this is a simpler technique, the more advanced technique use z to select cascade index
+		if (shadow > 0.0f) break;
+	}
+
+	return (ambient + (1.0f - shadow) * (diffuse + specular));
+}
+
+vec3 CalcPointLight(PointLight light, vec3 normal, vec3 viewDir)
+{
+	vec3 ambientColor = (material.hasDiffuseTex) ? vec3(texture2D(material.diffuseTex, out_texCoord)) : material.ambient;
+	vec3 diffuseColor = (material.hasDiffuseTex) ? vec3(texture2D(material.diffuseTex, out_texCoord)) : material.diffuse;
+	vec3 specularColor = (material.hasSpecularTex) ? vec3(texture2D(material.specularTex, out_texCoord)) : material.specular;
+
+	vec3 lightDir =	normalize(light.position - out_position); //point light
+	float distance = length(lightDir);	//for attenuation
+	float attFactor = light.constant + (light.linear * distance) + (light.quadratic * distance * distance);
+
+	//diffuse component
+	float diffuseStrength = clamp(dot(normal, lightDir), 0.0f, 1.0f);
+	 
+	//specular component
+	vec3 reflectDir = reflect(-lightDir, normal);
+	float specularStrength = (material.shininess > 0) ? pow(clamp(dot(viewDir, reflectDir), 0.0f, 1.0f), material.shininess) : 0;
+
+	vec3 ambient = light.ambient * ambientColor;
+	vec3 diffuse = light.diffuse * diffuseStrength * diffuseColor;
+	vec3 specular = light.specular * specularStrength * specularColor;
+
+	return (ambient + diffuse + specular) / attFactor;
+}
+
+void main()
+{
+	vec3 normal = normalize(out_normal);
+	vec3 viewDir = normalize(cameraPos - out_position);
+
+	//only 1 directional lighting
+	vec3 finalColor = CalcDirectionalLight(dirLight, normal, viewDir);
+	//add all other point lights
+	finalColor += CalcPointLight(pointLight1, normal, viewDir);
+	finalColor += CalcPointLight(pointLight2, normal, viewDir);
+	finalColor += CalcPointLight(pointLight3, normal, viewDir);
+	finalColor += CalcPointLight(pointLight4, normal, viewDir);
+
+	//reflection calculation
+	if (material.refl_en)
+	{
+		//find the camera's reflection on the cube map
+		vec3 refl_vec = reflect(normalize(out_position - cameraPos), normal);
+		vec4 refl_color = texture(refl_tex, refl_vec);
+
+		//then mix the object's color and cube map relfection with some factor
+		finalColor = vec3(mix(vec4(finalColor, 1.0f), refl_color, 0.4)); //some factor
+	}
+
+	//final light
+	gl_FragColor = vec4(finalColor, 1.0f);
+}

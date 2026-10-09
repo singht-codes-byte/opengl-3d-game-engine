@@ -1,0 +1,16 @@
+#version 330 core
+attribute  vec3 position;
+
+varying vec3 out_texCoord;
+
+uniform mat4 view;
+uniform mat4 projection;
+
+void main()
+{
+    //remove the translation part of view matrix so skybox does not move
+    vec4 pos = projection * mat4(mat3(view)) * vec4(position, 1.0);
+	//allow skybox to be rendered at last, use w in place of z for depth testing
+    gl_Position = pos.xyww;
+	out_texCoord = position;
+}

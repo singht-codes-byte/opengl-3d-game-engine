@@ -1,0 +1,35 @@
+#version 330 core
+
+attribute vec3 position;
+attribute vec2 texCoord;
+attribute vec3 normal;
+
+const int MAX_SHADOW_SPLITS=5;
+
+varying vec2 out_texCoord;
+varying vec3 out_normal;
+varying vec3 out_position;
+varying vec4 out_fragpos_lightspace[MAX_SHADOW_SPLITS];
+varying float out_clip_space_z;
+
+uniform mat4 model;
+uniform mat4 view;
+uniform mat4 projection;
+uniform mat4 lightSpaceMatrix[MAX_SHADOW_SPLITS];
+
+uniform int num_shadow_splits;
+
+void main()
+{
+	gl_Position = projection * view * model * vec4(position.x, position.y, position.z, 1.0);
+	out_position = vec3(model * vec4(position.x, position.y, position.z, 1.0));	//position in world for light calculation
+
+	//position from pointofview of shadow light source, equivalent to what we did while creating shadowmap
+	for (int i=0; i < num_shadow_splits; i++) {
+		out_fragpos_lightspace[i] = lightSpaceMatrix[i] * vec4(out_position, 1.0);
+	}
+	out_clip_space_z = gl_Position.z;
+
+	out_texCoord = texCoord;
+	out_normal = mat3(transpose(inverse(model))) * normal; //fix normals of scaled/rotated objects (inverse takes FPS toll)
+}
