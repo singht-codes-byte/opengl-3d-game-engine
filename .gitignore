@@ -42,7 +42,6 @@
 build/
 Build/
 build-*/
-libs/
 
 # CMake generated files
 CMakeFiles/
